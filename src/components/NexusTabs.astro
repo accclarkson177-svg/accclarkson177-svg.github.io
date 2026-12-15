@@ -1,0 +1,235 @@
+---
+import { Glass } from 'glisse';
+
+interface Props {
+  tabs: { id: string; label: string }[];
+}
+const { tabs } = Astro.props;
+const icons: Record<string, string> = {
+  tempa: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
+  tempb: 'M10 3c1 7 2 8 8 9-6 1-7 2-8 9-1-7-2-8-8-9 6-1 7-2 8-9ZM19 2v6m-3-3h6m-3 11v4m-2-2h4',
+  tempc: 'M3 5h4v15H3zM11 5v15m3-14 4-1 4 14-4 1z',
+  tempd: 'M3 4h18v16H3zM3 9h18M10 9v11',
+};
+---
+
+<div class="nexus-tabs" role="tablist" aria-label="导航分区" style={`--tab-count: ${tabs.length}`}>
+  <Glass aria-hidden="true" className="nexus-tab-track" />
+  <span aria-hidden="true" class="nexus-tab-indicator"></span>
+  {tabs.map(({ id, label }, index) => (
+    <button type="button" role="tab" id={`tab-${id}`} aria-controls={`page-${id}`}
+      aria-selected={index === 0 ? 'true' : 'false'} tabindex={index === 0 ? 0 : -1}>
+      {icons[id] && (
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d={icons[id]} />
+        </svg>
+      )}
+      {label}
+    </button>
+  ))}
+</div>
+
+<script>
+  const bar = document.querySelector<HTMLElement>('.nexus-tabs')!;
+  const indicator = bar.querySelector<HTMLElement>('.nexus-tab-indicator')!;
+  const tabs = Array.from(bar.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+  const panels = tabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')!)!);
+  const directory = bar.closest('main')!;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let slide: { from: number; enter: Animation; exit: Animation } | undefined;
+  let selected = 0;
+  let position = 0;
+  let lastMove = -Infinity;
+
+  function move(next: number) {
+    if (next === position) return;
+    // During rapid input, snap to the latest target instead of chasing each click.
+    const now = performance.now();
+    indicator.style.transition = now - lastMove < 160 ? 'none' : '';
+    lastMove = now;
+    position = next;
+    indicator.style.transform = `translateX(${position * 100}%)`;
+  }
+
+  function setSelected(index: number, active: boolean) {
+    tabs[index].ariaSelected = String(active);
+    tabs[index].tabIndex = active ? 0 : -1;
+    panels[index].inert = !active;
+    panels[index].ariaHidden = String(!active);
+  }
+
+  function clearSlide() {
+    if (!slide) return;
+    panels[slide.from].hidden = true;
+    slide.enter.cancel();
+    slide.exit.cancel();
+    slide = undefined;
+  }
+
+  function slideTo(from: number, to: number) {
+    // Reverse from the current position when the user immediately goes back.
+    const distance = slide?.from === to ? (slide.enter.effect?.getComputedTiming().progress ?? 1) : 1;
+    clearSlide();
+    panels[to].hidden = false;
+    if (reducedMotion.matches || !distance) {
+      panels[from].hidden = true;
+      return;
+    }
+
+    // Only these two panels move, even when skipping over several tabs.
+    const direction = Math.sign(to - from);
+    const offset = (x: number) => `translateX(${x * direction * 100}%)`;
+    const timing = {
+      duration: 240 * Math.sqrt(distance),
+      easing: 'cubic-bezier(.22,.72,.22,1)',
+      fill: 'both' as const,
+    };
+    const enter = panels[to].animate({ transform: [offset(distance), offset(0)] }, timing);
+    const exit = panels[from].animate({ transform: [offset(distance - 1), offset(-1)] }, timing);
+    slide = { from, enter, exit };
+    enter.onfinish = () => {
+      if (slide?.enter === enter) clearSlide();
+    };
+  }
+  reducedMotion.addEventListener('change', clearSlide);
+
+  function select(index: number) {
+    move(index);
+    if (selected === index) return;
+    if (directory.getBoundingClientRect().top < 0) directory.scrollIntoView({ block: 'start' });
+    setSelected(selected, false);
+    setSelected(index, true);
+    slideTo(selected, index);
+    selected = index;
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(index));
+    tab.addEventListener('keydown', event => {
+      const targets: Record<string, number> = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      };
+      const next = targets[event.key];
+      if (typeof next !== 'number') return;
+      event.preventDefault();
+      select(next);
+      tabs[next].focus({ preventScroll: true });
+    });
+  });
+
+  // Measure just once per gesture. Dragging only moves the indicator, never the panels.
+  let press: { id: number; x: number; index: number; bounds: DOMRect; dragging: boolean } | null = null;
+  bar.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || press) return;
+    const tab = (event.target as Element).closest('button');
+    if (!tab) return;
+    press = {
+      id: event.pointerId, x: event.clientX, index: tabs.indexOf(tab),
+      bounds: tabs[0].getBoundingClientRect(), dragging: false,
+    };
+    bar.setPointerCapture(event.pointerId);
+    move(press.index);
+  });
+
+  bar.addEventListener('pointermove', event => {
+    if (!press || press.id !== event.pointerId) return;
+    if (!press.dragging) {
+      if (Math.abs(event.clientX - press.x) < 5) return;
+      press.dragging = true;
+      bar.setAttribute('data-dragging', '');
+    }
+    const position = (event.clientX - press.bounds.left) / press.bounds.width - 0.5;
+    move(Math.max(0, Math.min(tabs.length - 1, position)));
+  });
+
+  function release(event: PointerEvent) {
+    if (!press || press.id !== event.pointerId) return;
+    const { bounds: { left, width, top, bottom }, index, dragging } = press;
+    press = null;
+    bar.removeAttribute('data-dragging');
+    const target = Math.floor((event.clientX - left) / width);
+    if (event.type === 'pointerup' && event.clientY >= top - 6 && event.clientY <= bottom + 6 && tabs[target]) {
+      select(dragging ? target : index);
+      if (dragging) tabs[target].focus({ preventScroll: true });
+    } else {
+      move(selected);
+    }
+  }
+  bar.addEventListener('pointerup', release);
+  bar.addEventListener('pointercancel', release);
+  bar.addEventListener('lostpointercapture', release);
+</script>
+
+<style>
+  .nexus-tabs {
+    --inset: 6px;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--tab-count), minmax(0, 1fr));
+    padding: var(--inset);
+    border-radius: inherit;
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .nexus-tabs :global(.nexus-tab-track) {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    --lg-glass: rgb(10 22 46 / 56%);
+    --lg-saturate: 1.2;
+    --lg-blur: 8px;
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / 53%), inset 0 -1px 1px rgb(220 245 255 / 32%);
+  }
+
+  .nexus-tab-indicator {
+    position: absolute;
+    inset: var(--inset) auto var(--inset) var(--inset);
+    width: calc((100% - 2 * var(--inset)) / var(--tab-count));
+    border-radius: inherit;
+    background: linear-gradient(165deg, rgb(221 250 255 / 18%), transparent 72%) rgb(126 222 255 / 28%);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / 60%), inset 0 -1px 1px rgb(203 240 255 / 28%);
+    pointer-events: none;
+    transition: transform 120ms cubic-bezier(.2,.8,.2,1);
+  }
+
+  .nexus-tabs[data-dragging] .nexus-tab-indicator {
+    transition: none;
+  }
+
+  button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.75rem;
+    color: #e4edfa;
+    border-radius: inherit;
+    font-size: 0.96rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  button[aria-selected='true'] { color: white; }
+  @media (hover: hover) {
+    .nexus-tabs:not([data-dragging]) button[aria-selected='false']:hover {
+      color: white;
+      background: rgb(255 255 255 / 10%);
+    }
+  }
+  @media (max-width: 600px) {
+    button { font-size: clamp(0.75rem, 3.5vw, 0.9rem); }
+    svg { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nexus-tab-indicator { transition: none; }
+  }
+</style>

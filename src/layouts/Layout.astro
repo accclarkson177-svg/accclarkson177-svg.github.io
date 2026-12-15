@@ -1,18 +1,13 @@
 ---
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
 import glisseStyles from 'glisse/styles.css?url';
+import { wallpapers } from '../lib/wallpapers';
 import '../styles/global.css';
 
 const { title } = Astro.props;
-const backgroundDirectory = join(process.cwd(), 'public', 'backgrounds');
-const backgroundSources = existsSync(backgroundDirectory)
-  ? readdirSync(backgroundDirectory)
-      .filter((file) => /\.(avif|gif|jpe?g|png|webp)$/i.test(file))
-      .sort((left, right) => left.localeCompare(right))
-      .map((file) => `/backgrounds/${encodeURIComponent(file)}`)
-  : [];
-const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ultra-bg.png'];
+const backgroundPool = (await wallpapers).map(({ urls }) => urls);
+if (!backgroundPool.length) {
+  backgroundPool.push({ preview: '', desktop: '/ultra-bg.png', portrait: '/ultra-bg.png' });
+}
 ---
 <!doctype html>
 <html lang="zh-CN" data-theme="dark">
@@ -24,99 +19,66 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
     <title>{title}</title>
   </head>
   <body class="nexus-shell bg-black text-white min-h-screen">
-    <div class="nexus-background" aria-hidden="true" data-nexus-background>
-      <div class="nexus-background-base"></div>
-      <div class="nexus-background-image is-visible" data-nexus-background-layer></div>
-      <div class="nexus-background-image" data-nexus-background-layer></div>
-      <div class="nexus-background-vignette"></div>
-    </div>
-    <script type="application/json" id="nexus-background-sources" set:html={JSON.stringify(backgroundPool)}></script>
+    <div class="nexus-background" aria-hidden="true" data-nexus-background></div>
+    <script is:inline define:vars={{ backgroundPool }}>
+      // Start before parsing the cards or hydrating the search field.
+      const root = document.querySelector('[data-nexus-background]');
+      const portrait = matchMedia('(max-aspect-ratio: 4/5)');
+      let current = null;
+      let loading = false;
+
+      function pickWallpaper(choices) {
+        return choices[Math.floor(Math.random() * choices.length)];
+      }
+
+      async function rotateBackground() {
+        if (loading) return;
+        loading = true;
+        const choices = backgroundPool.filter((item) => item !== current);
+        for (let attempt = 0; choices.length && attempt < 3; attempt++) {
+          const item = pickWallpaper(choices);
+          choices.splice(choices.indexOf(item), 1);
+          if (!current && item.preview) {
+            root.style.setProperty('--preview', `url("${item.preview}")`);
+          }
+
+          const image = new Image();
+          image.alt = '';
+          image.className = 'nexus-background-image';
+          image.decoding = 'async';
+          image.fetchPriority = current ? 'low' : 'high';
+          image.src = portrait.matches ? item.portrait : item.desktop;
+          try {
+            await image.decode();
+          } catch {
+            continue;
+          }
+
+          // The first decoded frame appears immediately. Only later swaps crossfade.
+          const previous = root.lastElementChild;
+          if (previous && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            image.classList.add('is-rotating');
+            image.addEventListener('animationend', () => previous.remove(), { once: true });
+          } else {
+            previous?.remove();
+          }
+          image.classList.add('is-visible');
+          root.append(image);
+          root.classList.add('is-ready');
+          root.style.removeProperty('--preview');
+          current = item;
+          break;
+        }
+        loading = false;
+      }
+
+      rotateBackground();
+      setInterval(rotateBackground, 10 * 60 * 1000);
+    </script>
 
     <div class="relative z-10 max-w-6xl mx-auto p-3 sm:p-6">
       <slot />
     </div>
-
-    <script is:inline>
-      const ROTATE_MS = 10 * 60 * 1000;
-      const FIRST_SWAP_DELAY_MS = 120;
-      const sourcesNode = document.getElementById('nexus-background-sources');
-      const sources = sourcesNode ? JSON.parse(sourcesNode.textContent || '[]') : [];
-      const backgroundRoot = document.querySelector('[data-nexus-background]');
-      const layers = Array.from(document.querySelectorAll('[data-nexus-background-layer]'));
-
-      if (backgroundRoot && layers.length >= 2 && sources.length > 0) {
-        let activeIndex = 0;
-        let activeSource = '';
-        let pendingToken = 0;
-        let rotationTimer = 0;
-
-        const pickSource = () => {
-          if (sources.length === 1) return sources[0];
-
-          let candidate = activeSource;
-          while (candidate === activeSource) {
-            candidate = sources[Math.floor(Math.random() * sources.length)];
-          }
-
-          return candidate;
-        };
-
-        const preload = (src) =>
-          new Promise((resolve, reject) => {
-            const image = new Image();
-            image.decoding = 'async';
-            image.onload = () => resolve(src);
-            image.onerror = reject;
-            image.src = src;
-          });
-
-        const showSource = (src) => {
-          const nextIndex = 1 - activeIndex;
-          const nextLayer = layers[nextIndex];
-          const currentLayer = layers[activeIndex];
-
-          nextLayer.style.backgroundImage = `url(${JSON.stringify(src)})`;
-          nextLayer.classList.add('is-visible');
-          currentLayer.classList.remove('is-visible');
-
-          activeIndex = nextIndex;
-          activeSource = src;
-          backgroundRoot.classList.add('is-ready');
-        };
-
-        const rotateBackground = async (forcedSource) => {
-          const currentToken = ++pendingToken;
-          const source = forcedSource ?? pickSource();
-
-          if (!source || (source === activeSource && activeSource)) {
-            return;
-          }
-
-          try {
-            await preload(source);
-            if (currentToken !== pendingToken) return;
-            showSource(source);
-          } catch {
-            return;
-          }
-        };
-
-        const startRotation = () => {
-          if (rotationTimer) {
-            window.clearInterval(rotationTimer);
-          }
-
-          rotationTimer = window.setInterval(() => {
-            rotateBackground();
-          }, ROTATE_MS);
-        };
-
-        window.setTimeout(() => {
-          rotateBackground(pickSource());
-          startRotation();
-        }, FIRST_SWAP_DELAY_MS);
-      }
-    </script>
 
     <style is:global>
       html,
@@ -142,46 +104,38 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
         background: #020617;
       }
 
-      .nexus-background-base,
-      .nexus-background-image,
-      .nexus-background-vignette {
+      .nexus-background::before,
+      .nexus-background::after,
+      .nexus-background-image {
         position: absolute;
         inset: 0;
       }
 
-      .nexus-background-base {
-        background:
-          radial-gradient(circle at 18% 16%, rgba(255, 255, 255, 0.16) 0 1px, transparent 1.2px),
-          radial-gradient(circle at 76% 20%, rgba(125, 211, 252, 0.18) 0 1px, transparent 1.2px),
-          radial-gradient(circle at 58% 44%, rgba(148, 163, 184, 0.1) 0 1px, transparent 1.2px),
-          radial-gradient(circle at 41% 78%, rgba(14, 165, 233, 0.08) 0 1px, transparent 1.2px),
-          radial-gradient(ellipse at 50% 100%, rgba(59, 130, 246, 0.28), transparent 58%),
-          radial-gradient(ellipse at 50% 18%, rgba(8, 145, 178, 0.12), transparent 38%),
-          linear-gradient(180deg, #02030d 0%, #050a1b 44%, #08152e 76%, #02030d 100%);
-        transition: opacity 320ms ease;
-      }
-
-      .nexus-background.is-ready .nexus-background-base {
-        opacity: 0.38;
+      .nexus-background:not(.is-ready)::before {
+        content: "";
+        background: var(--preview, linear-gradient(#061328, #11254a)) center / cover;
+        filter: blur(10px);
+        inset: -16px;
       }
 
       .nexus-background-image {
-        background-position: center center;
-        background-repeat: no-repeat;
-        background-size: cover;
-        opacity: 0;
-        transform: scale(1.02);
-        transition: opacity 680ms ease;
-        will-change: opacity;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
 
-      .nexus-background-image.is-visible {
-        opacity: 1;
+      .nexus-background-image.is-rotating {
+        animation: wallpaper-in 320ms ease-out;
       }
 
-      .nexus-background-vignette {
-        background:
-          linear-gradient(180deg, rgb(3 8 23 / 18%), rgb(3 8 23 / 9%) 32%, rgb(3 8 23 / 26%));
+      @keyframes wallpaper-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+
+      .nexus-background::after {
+        content: "";
+        background: linear-gradient(180deg, rgb(3 8 23 / 18%), rgb(3 8 23 / 9%) 32%, rgb(3 8 23 / 26%));
       }
 
       .glass-panel {
@@ -193,7 +147,7 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
         box-shadow: 0 10px 26px rgb(1 5 18 / 15%), 0 2px 5px rgb(1 5 18 / 8%);
       }
 
-      /* The glass is a separate layer. Its hydration never replaces interactive content. */
+      /* Keep the decorative Glisse layer static and out of hit testing. */
       .glass-panel .nexus-glass {
         position: absolute;
         inset: 0;
@@ -203,9 +157,8 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
         --lg-glass: rgb(9 18 38 / 52%);
         --lg-blur: 5px;
         --lg-saturate: 1.18;
-        --lg-rim-shine: 0.57;
         --lg-edge: rgb(235 248 255 / 26%);
-        --lg-glass-bend: 2.1;
+        box-shadow: inset 0 1px 1px rgb(255 255 255 / 48%), inset 0 -1px 1px rgb(222 244 255 / 22%);
       }
 
       .glass-panel .nexus-glass::before {
@@ -226,7 +179,7 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
 
       @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
         .glass-panel .nexus-glass,
-        .nexus-subnav .lg-tab-bar-glass,
+        .nexus-subnav .nexus-tab-track,
         .nexus-search .lg-input {
           background-color: #142036;
           backdrop-filter: none;
