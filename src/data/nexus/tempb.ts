@@ -56,6 +56,7 @@ export const tempb: NexusPage = {
               layout: 'wrap',
               columns: 4,
               items: [
+                { label: 'AI studio', href: 'https://aistudio.google.com/u/1/prompts/new_chat' },
                 { label: 'Notebooklm', href: 'https://notebooklm.google/' },
                 { label: '腾讯ima', href: 'https://ima.qq.com/' },
                 { label: 'Github Copilot', href: 'https://github.com/copilot/' },

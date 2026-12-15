@@ -1,6 +1,7 @@
 ---
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import glisseStyles from 'glisse/styles.css?url';
 import '../styles/global.css';
 
 const { title } = Astro.props;
@@ -14,10 +15,12 @@ const backgroundSources = existsSync(backgroundDirectory)
 const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ultra-bg.png'];
 ---
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
+    <!-- Load the material before hydration. Glisse checks this ID before injecting its own CSS. -->
+    <link id="glisse-styles" rel="stylesheet" href={glisseStyles} />
     <title>{title}</title>
   </head>
   <body class="nexus-shell bg-black text-white min-h-screen">
@@ -29,7 +32,7 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
     </div>
     <script type="application/json" id="nexus-background-sources" set:html={JSON.stringify(backgroundPool)}></script>
 
-    <div class="relative z-10 max-w-6xl mx-auto p-6">
+    <div class="relative z-10 max-w-6xl mx-auto p-3 sm:p-6">
       <slot />
     </div>
 
@@ -126,6 +129,8 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
         position: relative;
         overflow-x: hidden;
         background: #020617;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        color-scheme: dark;
       }
 
       .nexus-background {
@@ -176,39 +181,56 @@ const backgroundPool = backgroundSources.length > 0 ? backgroundSources : ['/ult
 
       .nexus-background-vignette {
         background:
-          linear-gradient(180deg, rgba(2, 6, 23, 0.08) 0%, rgba(2, 6, 23, 0.02) 18%, rgba(2, 6, 23, 0.14) 100%),
-          linear-gradient(0deg, rgba(2, 6, 23, 0.34) 0%, rgba(2, 6, 23, 0) 28%);
+          linear-gradient(180deg, rgb(3 8 23 / 18%), rgb(3 8 23 / 9%) 32%, rgb(3 8 23 / 26%));
       }
 
-      @keyframes color-timer-pulse {
-        0%, 100% {
-          box-shadow: 0 0 10px #06b6d4, 0 0 20px #06b6d4;
-          background-color: #06b6d4;
-        }
-        50% {
-          box-shadow: 0 0 2px #06b6d4, 0 0 5px #06b6d4;
-          background-color: #0891b2;
-        }
-      }
-
-      .timer-safe {
-        animation: color-timer-pulse 2s infinite;
-      }
-
-      /* 浣跨敤鍘熺敓 CSS 閲嶅啓鐜荤拑闈㈡澘锛岄伩寮€ Tailwind v4 鐨勫鏌?*/
       .glass-panel {
-        background-color: rgba(255, 255, 255, 0.05);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid rgba(255, 255, 255, 0);
-        border-radius: 1rem;
-        padding: 1.5rem;
-        transition: all 0.3s ease;
+        position: relative;
+        isolation: isolate;
+        --panel-radius: 26px;
+        border-radius: var(--panel-radius);
+        padding: clamp(1rem, 1.8vw, 1.375rem);
+        box-shadow: 0 10px 26px rgb(1 5 18 / 15%), 0 2px 5px rgb(1 5 18 / 8%);
       }
 
-      .glass-panel:hover {
-        background-color: rgba(255, 255, 255, 0);
-        border-color: rgba(255, 255, 255, 0);
+      /* The glass is a separate layer. Its hydration never replaces interactive content. */
+      .glass-panel .nexus-glass {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        border-radius: var(--panel-radius);
+        --lg-glass: rgb(9 18 38 / 52%);
+        --lg-blur: 5px;
+        --lg-saturate: 1.18;
+        --lg-rim-shine: 0.57;
+        --lg-edge: rgb(235 248 255 / 26%);
+        --lg-glass-bend: 2.1;
+      }
+
+      .glass-panel .nexus-glass::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        background:
+          radial-gradient(ellipse 70% 2.5rem at 20% 0%, rgb(220 244 255 / 9%), transparent),
+          linear-gradient(145deg, rgb(255 255 255 / 11%), transparent 56%, rgb(255 255 255 / 5%));
+        box-shadow: inset 0 2px 8px rgb(255 255 255 / 7%), inset 0 -1px 4px rgb(212 244 255 / 8%);
+      }
+
+      .nexus-shell :is(a, button):focus-visible {
+        outline: 2px solid #a5f3fc;
+        outline-offset: 2px;
+      }
+
+      @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+        .glass-panel .nexus-glass,
+        .nexus-subnav .lg-tab-bar-glass,
+        .nexus-search .lg-input {
+          background-color: #142036;
+          backdrop-filter: none;
+        }
       }
     </style>
   </body>
